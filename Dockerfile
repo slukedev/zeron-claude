@@ -3,25 +3,28 @@ FROM debian:12-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git bash procps tini openssh-client ripgrep \
+      util-linux xz-utils unzip \
  && rm -rf /var/lib/apt/lists/*
 
-RUN useradd -m -s /bin/bash agent
+RUN useradd -m -s /bin/bash agent \
+ && mkdir -p /opt/tools && chown agent:agent /opt/tools
+
+# Install both tools into /opt/tools, not the home folder, so the persistent
+# home volume (logins, sessions) never hides them or freezes their version.
 USER agent
-WORKDIR /home/agent
-ENV PATH=/home/agent/.local/bin:/usr/local/bin:$PATH
+ENV USER=agent
+RUN HOME=/opt/tools bash -c 'set -euo pipefail; curl -fsSL https://claude.ai/install.sh | bash'
+RUN HOME=/opt/tools bash -c 'set -euo pipefail; curl -fsSL https://zeron.sh/install.sh | sh'
 
-RUN curl -fsSL https://claude.ai/install.sh | bash
-# Zeron's installer tries to register a background service, which can't work
-# in a container, so its exit code is ignored and the binary is checked instead.
-RUN (curl -fsSL https://zeron.sh/install.sh | sh || true) \
- && command -v claude && command -v zeron
-
-# Copy binaries out of the home folder so the persistent home volume never hides them.
 USER root
-RUN for b in claude zeron; do \
-      install -m 755 "$(readlink -f "$(su agent -c "PATH=$PATH command -v $b")")" /usr/local/bin/$b; \
-    done
+RUN ln -sf "$(readlink -f /opt/tools/.local/bin/claude)" /usr/local/bin/claude \
+ && ln -sf /opt/tools/.zeron/app/current/zeron /usr/local/bin/zeron \
+ && claude --version \
+ && test -x /opt/tools/.zeron/app/current/zeron
+
 USER agent
+ENV HOME=/home/agent
+WORKDIR /home/agent
 
 ENTRYPOINT ["tini", "--"]
 CMD ["zeron", "headless"]
